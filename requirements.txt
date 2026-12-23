@@ -1,0 +1,14 @@
+# Web API
+fastapi>=0.115,<1.0
+uvicorn>=0.30,<1.0
+
+# Configuration
+pydantic-settings>=2.4,<3.0
+
+# Database
+sqlalchemy>=2.0,<2.1
+alembic>=1.13,<2.0
+psycopg[binary]>=3.2,<4.0
+
+# Testing
+pytest>=8.0,<10.0
