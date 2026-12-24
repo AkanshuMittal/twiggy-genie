@@ -1,15 +1,48 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8-sig",  # tolerates the BOM some Windows editors add
+        env_ignore_empty=True,
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
-    database_url: str = ""
+    database_url: SecretStr = SecretStr("")
+    jwt_secret: SecretStr = SecretStr("")
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    jwt_expire_minutes: int = Field(default=60, gt=0, le=60 * 24 * 30)
+
+    def jwt_key(self) -> str:
+        """Return the JWT signing secret, refusing a missing or short one."""
+        key = self.jwt_secret.get_secret_value()
+        if len(key.encode()) < 32:
+            raise RuntimeError("JWT_SECRET must be set and at least 32 characters long")
+        return key
+
+    def sqlalchemy_url(self) -> str:
+        """Return DATABASE_URL with the psycopg (version 3) driver selected."""
+        url = self.database_url.get_secret_value().strip()
+        if not url:
+            raise RuntimeError(
+                "DATABASE_URL is not set. Add it to the .env file in the project root."
+            )
+
+        for prefix in ("postgresql+psycopg://", "postgresql://", "postgres://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url.removeprefix(prefix)
+
+        # Never include the value in this message: it may contain the password.
+        raise RuntimeError("DATABASE_URL must start with postgresql://")
 
 
 @lru_cache
