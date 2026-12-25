@@ -11,6 +11,8 @@ from pydantic import (
     field_validator,
 )
 
+from app.core.allergens import normalize_allergens
+
 from app.models.user import User
 
 
@@ -47,8 +49,8 @@ class ProfileData(BaseModel):
 
     @field_validator("allergens")
     @classmethod
-    def remove_duplicates(cls, value: list[str]) -> list[str]:
-        return list(dict.fromkeys(value))
+    def normalize_allergen_values(cls, value: list[str]) -> list[str]:
+        return normalize_allergens(value)
 
 
 class UserResponse(BaseModel):
@@ -74,7 +76,7 @@ class UserResponse(BaseModel):
             full_name=profile.full_name,
             address=profile.address,
             city=profile.city,
-            diet=profile.diet,
+            diet=Diet(profile.diet),
             allergens=profile.allergens,
             default_budget=profile.default_budget,
             created_at=user.created_at,

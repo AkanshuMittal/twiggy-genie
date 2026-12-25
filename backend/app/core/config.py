@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr("")
     jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     jwt_expire_minutes: int = Field(default=60, gt=0, le=60 * 24 * 30)
+
+    # Seconds spent in PLACED, ACCEPTED, PREPARING and OUT_FOR_DELIVERY (proposed).
+    order_step_seconds: tuple[PositiveInt, PositiveInt, PositiveInt, PositiveInt] = (
+        60,
+        60,
+        300,
+        600,
+    )
 
     def jwt_key(self) -> str:
         """Return the JWT signing secret, refusing a missing or short one."""
