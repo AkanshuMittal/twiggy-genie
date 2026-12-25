@@ -9,6 +9,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -90,8 +91,14 @@ class Order(Base):
         ),
         UniqueConstraint("id", "restaurant_id", name="uq_orders_id_restaurant"),
         UniqueConstraint("confirmation_id", name="uq_orders_confirmation_id"),
-        # Orders without a key (null) never conflict with each other.
-        UniqueConstraint("user_id", "idempotency_key", name="uq_orders_user_key"),
+        # A key is unique per user. Orders without a key are not indexed.
+        Index(
+            "uq_orders_user_key",
+            "user_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
         CheckConstraint("length(idempotency_key) BETWEEN 1 AND 200", name="key_length"),
         CheckConstraint("total > 0", name="total_positive"),
         CheckConstraint("eta_minutes > 0", name="eta_positive"),

@@ -29,6 +29,8 @@ class Settings(BaseSettings):
         300,
         600,
     )
+    
+    travel_speed_kmph: float = Field(default=20, gt=0, le=200)
 
     def jwt_key(self) -> str:
         """Return the JWT signing secret, refusing a missing or short one."""
