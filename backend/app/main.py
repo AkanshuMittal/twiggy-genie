@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
-from app.api.routes import auth, cart, eval, health, orders, restaurants, users
+from app.api.routes import auth, cart, eval, health, home, orders, restaurants, users
 from app.core.config import get_settings
 from app.core.logs import setup_logging
 from app.db.session import get_db
@@ -37,6 +37,7 @@ class McpEndpoint:
 
 app = FastAPI(title="Twiggy Genie API", lifespan=lifespan)
 app.router.routes.append(Route("/mcp", endpoint=McpEndpoint()))
+app.include_router(home.router)
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(users.router)
