@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr("")
     jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     jwt_expire_minutes: int = Field(default=60, gt=0, le=60 * 24 * 30)
+    
+    # Where clients reach this server, e.g. https://your-app.run.app
+    public_url: str = "http://127.0.0.1:8000"
+    # A separate database for automated tests. Read only by tests/conftest.py.
+    test_database_url: SecretStr = SecretStr("")
 
     # Seconds spent in PLACED, ACCEPTED, PREPARING and OUT_FOR_DELIVERY (proposed).
     order_step_seconds: tuple[PositiveInt, PositiveInt, PositiveInt, PositiveInt] = (

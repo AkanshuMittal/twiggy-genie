@@ -1,17 +1,18 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+MaxTotal = Annotated[int, Field(strict=True, ge=1, le=1_000_000)]
 
 class PreviewRequest(BaseModel):
     """Optional. Prices, totals and user IDs are never accepted from a client."""
 
     model_config = ConfigDict(extra="forbid")
 
-    # A budget stated for this order (BR-11). It replaces the profile default.
-    max_total: int | None = Field(default=None, strict=True, ge=1, le=1_000_000)
+   # A budget stated for this order (BR-11). It replaces the profile default.
+    max_total: MaxTotal | None = None
 
 
 class PreviewLine(BaseModel):

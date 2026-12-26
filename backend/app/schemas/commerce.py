@@ -12,6 +12,13 @@ Cuisine = Annotated[
     ),
 ]
 
+RestaurantId = Annotated[
+    str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+]
+MaxPrice = Annotated[int, Field(ge=1, le=100_000)]
+MinRating = Annotated[float, Field(ge=0, le=5, allow_inf_nan=False)]
+MaxEtaMinutes = Annotated[int, Field(ge=1, le=1440)]
+
 class SearchFilters(BaseModel):
     """City, diet and allergies are not filters: they come from the user's profile."""
 
