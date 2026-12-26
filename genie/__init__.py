@@ -1,0 +1,1 @@
+# Twiggy Genie: an ordinary MCP client with a language model in front.
