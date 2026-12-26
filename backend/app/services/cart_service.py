@@ -166,14 +166,21 @@ def remove_item(db: Session, user: User, item_id: uuid.UUID) -> CartView:
 def clear_cart(db: Session, user: User) -> CartView:
     """Delete the lines. The cart row stays: earlier confirmations refer to it."""
     cart = _locked_cart(db, user.id, create=False)
-    if cart is not None and cart.restaurant_id is not None:
-        for item in db.scalars(select(CartItem).where(CartItem.cart_id == cart.id)):
-            db.delete(item)
-        db.flush()  # lines must go before the cart stops naming the restaurant
-        cart.restaurant_id = None
-        cart.version += 1
+    if cart is not None:
+        empty_cart(db, cart)
     db.commit()
     return view_cart(db, user)
+
+
+def empty_cart(db: Session, cart: Cart) -> None:
+    """Delete the lines of a locked cart. The caller commits."""
+    if cart.restaurant_id is None:
+        return
+    for item in db.scalars(select(CartItem).where(CartItem.cart_id == cart.id)):
+        db.delete(item)
+    db.flush()  # lines must go before the cart stops naming the restaurant
+    cart.restaurant_id = None
+    cart.version += 1
 
 
 def _empty_view() -> CartView:

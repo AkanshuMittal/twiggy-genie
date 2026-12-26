@@ -27,6 +27,7 @@ from app.services.restaurant_service import (
 CONFIRMATION_LIFETIME = timedelta(minutes=5)
 EXTRA_APPROVAL_ABOVE = 2000  # BR-03: exactly 2000 does not need it
 
+_CHANGED = "The cart, a price, the delivery fee or the address changed."
 _MESSAGE = "Nothing has been ordered. Placing this order needs your explicit approval."
 _EXTRA_MESSAGE = (
     "Nothing has been ordered. This total is above Rs 2,000, so it needs your "
@@ -201,15 +202,33 @@ def ensure_usable(
 ) -> tuple[OrderConfirmation, Quote]:
     """For order placement: return the confirmation only if it can still be used.
 
-    Placement must set used_at in the same transaction that creates the order.
+    A broken rule (closed, city, diet, allergen, unserviceable) raises its own
+    error. Placement must set used_at in the same transaction as the order.
     """
     confirmation = _owned(db, user, confirmation_id)
-    status, reason, quote = _evaluate(db, user, confirmation)
+    status = time_status(
+        confirmation.used_at, confirmation.expires_at, datetime.now(timezone.utc)
+    )
     if status == "USED":
         raise PreviewError("CONFIRMATION_REUSED", "This confirmation was already used.", "BR-06")
-    if quote is None:
-        raise PreviewError("CONFIRMATION_INVALID", reason or "Preview again.", "BR-05")
+    if status == "EXPIRED":
+        raise PreviewError(
+            "CONFIRMATION_INVALID", "This confirmation expired. Preview again.", "BR-05"
+        )
+    quote = build_quote(db, user)
+    if not _matches(quote, confirmation):
+        raise PreviewError("CONFIRMATION_INVALID", f"{_CHANGED} Preview again.", "BR-05")
     return confirmation, quote
+
+
+def _matches(quote: Quote, confirmation: OrderConfirmation) -> bool:
+    return (
+        quote.cart_id == confirmation.cart_id
+        and quote.cart_version == confirmation.cart_version
+        and quote.snapshot_hash == confirmation.snapshot_hash
+        and quote.delivery_fee == confirmation.delivery_fee
+        and quote.total == confirmation.total
+    )
 
 
 def _owned(db: Session, user: User, confirmation_id: uuid.UUID) -> OrderConfirmation:
@@ -249,15 +268,8 @@ def _evaluate(
         UnserviceableError,
     ) as error:
         return "OUTDATED", f"{error} Preview again.", None
-    if (
-        quote.cart_id != confirmation.cart_id
-        or quote.cart_version != confirmation.cart_version
-        or quote.snapshot_hash != confirmation.snapshot_hash
-        or quote.delivery_fee != confirmation.delivery_fee
-        or quote.total != confirmation.total
-    ):
-        reason = "The cart, a price, the delivery fee or the address changed."
-        return "OUTDATED", f"{reason} Preview again.", None
+    if not _matches(quote, confirmation):
+        return "OUTDATED", f"{_CHANGED} Preview again.", None
     return "ACTIVE", None, quote
 
 
