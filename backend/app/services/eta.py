@@ -16,12 +16,16 @@ def distance_km(start: tuple[float, float], end: tuple[float, float]) -> float:
     return 2 * _EARTH_RADIUS_KM * math.asin(math.sqrt(half))
 
 
+def distance_to_city_km(city: str, lat: float, lng: float) -> float:
+    """The one delivery distance used for both ETA and the delivery fee."""
+    return distance_km((lat, lng), CITY_REFERENCE_POINTS[canonical_city(city)])
+
+
 def travel_minutes(city: str, lat: float, lng: float, speed_kmph: float) -> int:
     """Whole minutes, rounded up, from a restaurant to the city's reference point."""
     if speed_kmph <= 0:
         raise ValueError("Travel speed must be positive")
-    point = CITY_REFERENCE_POINTS[canonical_city(city)]
-    return math.ceil(distance_km((lat, lng), point) / speed_kmph * 60)
+    return math.ceil(distance_to_city_km(city, lat, lng) / speed_kmph * 60)
 
 
 def eta_minutes(prep_minutes: Iterable[int], travel: int) -> int:

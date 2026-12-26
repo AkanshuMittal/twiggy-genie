@@ -43,6 +43,7 @@ class OrderConfirmation(Base):
             name="uq_order_confirmations_id_user_restaurant",
         ),
         CheckConstraint("total > 0", name="total_positive"),
+        CheckConstraint("delivery_fee >= 0", name="delivery_fee_not_negative"),
         CheckConstraint("expires_at > created_at", name="expires_after_created"),
         Index("ix_order_confirmations_cart_user", "cart_id", "user_id"),
         Index("ix_order_confirmations_user_id", "user_id"),
@@ -55,7 +56,8 @@ class OrderConfirmation(Base):
     restaurant_id: Mapped[str] = mapped_column(Text)
     cart_version: Mapped[int]
     snapshot_hash: Mapped[str] = mapped_column(Text)
-    total: Mapped[int]
+    delivery_fee: Mapped[int] = mapped_column(server_default=text("0"))
+    total: Mapped[int]  # items plus delivery fee: the amount payable
     budget_limit: Mapped[int]
     over_budget: Mapped[bool]
     requires_extra_approval: Mapped[bool]

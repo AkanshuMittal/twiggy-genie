@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.api.routes import auth, health, users, restaurants, cart
+from app.api.routes import auth, health, users, restaurants, cart, orders
 
 app = FastAPI(title="Twiggy Genie API")
 app.include_router(health.router)
@@ -10,6 +10,7 @@ app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(restaurants.router)
 app.include_router(cart.router)
+app.include_router(orders.router)
 
 @app.exception_handler(RequestValidationError)
 def validation_error_handler(

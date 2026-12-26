@@ -41,7 +41,7 @@ def _run(action: Callable[[], CartView]) -> CartView:
 
 @router.get("", response_model=CartView)
 def view_cart(current_user: CurrentUser, db: DbSession) -> CartView:
-    return cart_service.view_cart(db, current_user)
+    return _run(lambda: cart_service.view_cart(db, current_user))
 
 
 @router.post("/items", response_model=CartView)
@@ -74,4 +74,4 @@ def remove_item(
 
 @router.delete("", response_model=CartView)
 def clear_cart(current_user: CurrentUser, db: DbSession) -> CartView:
-    return cart_service.clear_cart(db, current_user)
+    return _run(lambda: cart_service.clear_cart(db, current_user))

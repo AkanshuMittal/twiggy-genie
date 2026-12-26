@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, PositiveInt, SecretStr
+from pydantic import Field, PositiveFloat, PositiveInt, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -31,6 +31,22 @@ class Settings(BaseSettings):
     )
     
     travel_speed_kmph: float = Field(default=20, gt=0, le=200)
+
+    # (up to this many km, fee in rupees). Beyond the last entry: no delivery.
+    delivery_fee_bands: tuple[tuple[PositiveFloat, PositiveInt], ...] = (
+        (2, 20),
+        (5, 30),
+        (8, 40),
+        (12, 50),
+    )
+
+    @field_validator("delivery_fee_bands")
+    @classmethod
+    def bands_must_ascend(cls, bands):
+        limits = [limit for limit, _ in bands]
+        if not limits or limits != sorted(set(limits)):
+            raise ValueError("Delivery fee bands need ascending, unique distances")
+        return bands
 
     def jwt_key(self) -> str:
         """Return the JWT signing secret, refusing a missing or short one."""
