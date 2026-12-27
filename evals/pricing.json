@@ -1,0 +1,7 @@
+{
+  "note": "USD per million tokens, from a third-party report of Groq's prices as of 2026-12-01 (pricingsaas.com). Check groq.com/pricing. The free tier charges nothing.",
+  "models": {
+    "openai/gpt-oss-120b": {"input": 0.33, "output": 0.71},
+    "openai/gpt-oss-20b": {"input": 0.17, "output": 0.36}
+  }
+}

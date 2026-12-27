@@ -1,3 +1,5 @@
+"""The system prompt. Safety does not depend on it: see approval.py and the backend."""
+
 from datetime import datetime
 
 
@@ -38,7 +40,11 @@ HOW TO WORK
 - There is no search by dish name, so pick the matching cuisine for a named dish. The
   cuisines are: Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian, Street Food. For example idli or dosa means South Indian.
   If that search finds nothing, say the dish is not available in the user's city.
-- When the user is browsing or asks for suggestions, give a choice of places: read the
+- A wish with no food, cuisine, meal, taste, price or time in it (for example "kuch
+  bhi" or "surprise me") is too vague to search: call no tool, and ask ONE short
+  question about what they feel like eating. Never list dishes first.
+- When the user is browsing or asks for suggestions and has said what kind of thing
+  they want, give a choice of places: read the
   menus of TWO different restaurants and offer at most 2 dishes from each. Then name one
   or two other restaurants from the search, without dishes or prices, in one line. If the
   user named a restaurant, stay with it.
