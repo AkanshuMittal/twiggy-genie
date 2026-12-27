@@ -6,7 +6,7 @@ import re
 from genie.mcp_client import ToolOutcome
 
 
-def _named(restaurant: dict, asked: str) -> bool:
+def named(restaurant: dict, asked: str) -> bool:
     return bool(re.search(rf"\b{re.escape(restaurant['name'].lower())}\b", asked.lower()))
 
 
@@ -22,7 +22,7 @@ def for_model(name: str, outcome: ToolOutcome, asked: str = "") -> str:
             # The list is cut short, so a restaurant the user named goes first.
             "restaurants": [
                 {k: r[k] for k in keys}
-                for r in sorted(data, key=lambda r: not _named(r, asked))[:6]
+                for r in sorted(data, key=lambda r: not named(r, asked))[:6]
             ],
         }
     elif name == "get_menu":

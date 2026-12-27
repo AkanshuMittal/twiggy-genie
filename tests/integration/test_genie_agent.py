@@ -293,3 +293,21 @@ def test_uncheckable_allergy_blocks_adding(server, shop):  # noqa: F811
     assert "cannot check" in chat.say("I am allergic to sesame")
     chat.say("add paneer", add(shop["paneer"], 1), "Blocked.")
     assert chat.cart()["items"] == []
+
+
+def test_the_user_is_never_asked_for_a_dish_id(server, shop):  # noqa: F811
+    chat = Chat(server)
+    reply = chat.say(
+        "add paneer",
+        "I need the dish ID. Could you provide it?",
+        add(shop["paneer"], 1),
+        "Added.",
+    )
+    assert "dish ID" not in reply and "Added." in reply
+    assert [i["dish_id"] for i in chat.cart()["items"]] == [shop["paneer"]]
+
+
+def test_a_named_restaurant_is_looked_up_for_the_model(server, shop):  # noqa: F811
+    chat = Chat(server)
+    chat.say("add paneer from r", "Ok")  # the test restaurant is named "r"
+    assert "RESTAURANT THE USER NAMED: r (restaurant_id" in chat.model.seen[-1][0].content

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, TypedDict
@@ -29,6 +30,9 @@ MAX_MODEL_STEPS = 8  # per user message
 HISTORY_TURNS = 6  # user messages of history sent to the model
 CART_TOOLS = {"add_to_cart"}
 HIDDEN_FROM_MODEL = {"place_order"}
+_WANTS_FOOD = re.compile(r"\b(add|order|daal|dal do|mangwa|manga)", re.I)
+_FROM = re.compile(r"\b(from|se)\b", re.I)
+_ASKS_FOR_ID = re.compile(r"\b(dish|restaurant)[ _-]?ids?\b", re.I)
 
 
 class State(TypedDict):
@@ -300,6 +304,24 @@ async def _stream_model(llm, messages, checked: grounding.ReplyFilter, hold: boo
     raise AssertionError("unreachable")
 
 
+async def _named_restaurant(session, asked: str) -> str:
+    """The model cannot search by name and guesses the cuisine, so code looks it up."""
+    if not _FROM.search(asked):
+        return ""
+    try:
+        found = await session.call("search_restaurants", {})
+    except Exception:
+        return ""
+    for r in found.data if found.ok else []:
+        if views.named(r, asked):
+            return (
+                f"\nRESTAURANT THE USER NAMED: {r['name']} (restaurant_id {r['restaurant_id']}, "
+                f"{r['cuisine']}). It is open in their city. Call get_menu with this id. "
+                "Do not say it is unavailable."
+            )
+    return ""
+
+
 async def agent(state: State, config: RunnableConfig) -> dict:
     options = config.get("configurable", {})
     hinglish = state["hinglish"]
@@ -333,15 +355,27 @@ async def agent(state: State, config: RunnableConfig) -> dict:
     if state.get("orders"):
         prompt += f"\nORDERS PLACED IN THIS CHAT (newest last): {', '.join(state['orders'])}"
 
-    checked = grounding.ReplyFilter([*state.get("seen", []), *in_cart], hinglish)
-    hold = state.get("empty_search", False)
+    asked_now = str(
+        next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content
+    )
+    seen = [*state.get("seen", []), *in_cart]
+    empty = state.get("empty_search", False)
+    # An add or order request is held back until we know the model did not ask for an ID.
+    hold = empty or (state["steps"] == 0 and bool(_WANTS_FOOD.search(asked_now)))
+    prompt += await _named_restaurant(options["session"], asked_now)
+    messages = [SystemMessage(prompt), *_history(state["messages"])]
     try:
         reply = await _stream_model(
-            options["llm"],
-            [SystemMessage(prompt), *_history(state["messages"])],
-            checked,
-            hold,
+            options["llm"], messages, grounding.ReplyFilter(seen, hinglish), hold
         )
+        if hold and not reply.tool_calls and _ASKS_FOR_ID.search(str(reply.content)):
+            fix = SystemMessage(
+                "Do not ask for any ID. Call search_restaurants, then get_menu, and do "
+                "what the user asked."
+            )
+            reply = await _stream_model(
+                options["llm"], [*messages, fix], grounding.ReplyFilter(seen, hinglish), hold
+            )
     except Exception as error:
         busy = getattr(error, "status_code", None) in (413, 429)
         if hinglish:
@@ -366,8 +400,15 @@ async def agent(state: State, config: RunnableConfig) -> dict:
     if hold:
         text = str(reply.content)
         city = options["profile"].get("city", "your city")
-        if not reply.tool_calls and (note := grounding.nothing_found(text, city, hinglish)):
-            text = f"{note} {text}"
+        if not reply.tool_calls and _ASKS_FOR_ID.search(text):
+            text = (
+                "Menu se dish dhoondh nahi paya. Ek baar phir bolo, main dobara check karta hoon."
+                if hinglish
+                else "I could not look that up just now. Please say it once more."
+            )
+        elif empty and not reply.tool_calls:
+            if note := grounding.nothing_found(text, city, hinglish):
+                text = f"{note} {text}"
         if text:
             _emit("token", text=text)
         reply = AIMessage(content=text, tool_calls=reply.tool_calls)
