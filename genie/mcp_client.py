@@ -40,7 +40,8 @@ class GenieSession:
     it never enters the prompt, the conversation memory or a log."""
 
     def __init__(self, api_url: str, token: str):
-        self._url = f"{api_url.rstrip('/')}/mcp"
+        self._api = api_url.rstrip("/")
+        self._url = f"{self._api}/mcp"
         self._token = token
 
     async def __aenter__(self) -> "GenieSession":
@@ -68,6 +69,22 @@ class GenieSession:
 
     async def call(self, name: str, arguments: dict) -> ToolOutcome:
         return _outcome(await self._client.call_tool(name, arguments))
+
+    async def add_allergens(self, codes: list[str]) -> dict:
+        """Save allergies through the ordinary profile API, which validates them.
+
+        That API replaces the whole profile, so read it first and only add.
+        """
+        url = f"{self._api}/api/users/me"
+        current = await self._http.get(url)
+        current.raise_for_status()
+        profile = current.json()
+        fields = ("full_name", "address", "city", "diet", "default_budget")
+        body = {name: profile[name] for name in fields}
+        body["allergens"] = sorted({*profile["allergens"], *codes})
+        saved = await self._http.put(url, json=body)
+        saved.raise_for_status()
+        return saved.json()
 
 
 def call_tool(api_url: str, token: str, name: str, arguments: dict | None = None) -> ToolOutcome:

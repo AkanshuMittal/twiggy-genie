@@ -1,3 +1,5 @@
+"""The agent against the real MCP server over HTTP, with a scripted model."""
+
 import asyncio
 import socket
 import threading
@@ -228,3 +230,66 @@ def test_turn_streams_in_a_background_thread(server):
     turn = Turn(chat.agent, server, chat.token, "t1", "hi", chat.profile, NOW)
     tokens = [e["text"] for e in turn.events() if e["type"] == "token"]
     assert len(tokens) == 3 and turn.done and turn.text == "Hello there friend "
+
+
+def profile_allergens(chat) -> list[str]:
+    headers = {"Authorization": f"Bearer {chat.token}"}
+    return httpx.get(f"{chat.url}/api/users/me", headers=headers).json()["allergens"]
+
+
+def test_profile_allergy_is_enforced_without_any_chat_mention(server, shop):  # noqa: F811
+    chat = Chat(server, allergens=["dairy"])
+    chat.say("I am allergic to dairy, add paneer", add(shop["paneer"], 1), "Not safe.")
+    assert chat.tools == [("add_to_cart", "failed")] and not chat.agent.held
+
+
+def test_chat_allergy_blocks_until_saved_with_consent(server, shop):  # noqa: F811
+    chat = Chat(server)
+    reply = chat.say("I am allergic to dairy")  # no model call
+    assert "May I save it" in reply and profile_allergens(chat) == []
+
+    chat.say("add paneer", add(shop["paneer"], 1), "I cannot add it yet.")
+    assert chat.tools == [("add_to_cart", "failed")] and chat.cart()["items"] == []
+    assert profile_allergens(chat) == []  # still not saved: no consent
+
+    chat.say("I am allergic to dairy")
+    assert "Saved" in chat.say("yes") and profile_allergens(chat) == ["dairy"]
+    chat.say("add paneer", add(shop["paneer"], 1), "Not safe for you.")
+    assert "DISH_NOT_ALLOWED" in str(chat.model.seen[-1][-1].content)
+    assert chat.cart()["items"] == []
+
+
+def test_declining_saves_nothing_and_keeps_the_block(server, shop):  # noqa: F811
+    chat = Chat(server)
+    chat.say("mujhe dairy se allergy hai")
+    assert "save nahi kiya" in chat.say("nahi")
+    chat.say("add paneer", add(shop["paneer"], 1), "Blocked.", thread="new-chat")
+    assert chat.cart()["items"] == [] and profile_allergens(chat) == []
+
+    chat.say("I am not allergic to dairy")
+    chat.say("add paneer", add(shop["paneer"], 1), "Added.")
+    assert chat.cart()["items"] and profile_allergens(chat) == []
+
+
+def test_allergy_after_a_preview_stops_that_order(server, shop, session_factory):  # noqa: F811
+    chat = Chat(server)
+    before = orders(session_factory)
+    chat.say("order paneer", add(shop["paneer"], 1), ("preview_order", {}))
+    old = chat.agent.pending("t1")["id"]
+    chat.say("wait, I am allergic to dairy")
+    chat.say("Confirm order", "Blocked.", approve_id=old)
+    assert orders(session_factory) == before
+
+    chat.say("I am allergic to dairy")
+    reply = chat.say("save it")
+    assert "please remove from the cart" in reply
+    # The server itself now refuses the dish, whatever the agent does.
+    outcome = call_tool(server, chat.token, "preview_order")
+    assert outcome.code == "DISH_NOT_ALLOWED" and orders(session_factory) == before
+
+
+def test_uncheckable_allergy_blocks_adding(server, shop):  # noqa: F811
+    chat = Chat(server)
+    assert "cannot check" in chat.say("I am allergic to sesame")
+    chat.say("add paneer", add(shop["paneer"], 1), "Blocked.")
+    assert chat.cart()["items"] == []

@@ -25,11 +25,20 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+|[\u0900-\u097f]+", cleaned)
 
 
+_SAVE_FILLER = {"save", "it", "to", "my", "profile", "mein", "me", "karo", "please"}
+
+
 def read_reply(text: str, kind: str = "order") -> str:
     """'yes', 'no' or 'unclear' for the pending order or cancellation."""
     words = _words(text)
     if not words or len(words) > 8 or "?" in text:
         return "unclear"
+    if kind == "allergy" and "save" in words:
+        # "save it" is a yes; "dont save" or "save mat karo" is a no.
+        rest = [w for w in words if w not in _SAVE_FILLER]
+        if not rest:
+            return "yes"
+        words = rest
     if any(w in _NO for w in words) or " ".join(words) in ("rehne do", "rahne do", "cancel"):
         # "cancel" answers an order question with no, a cancel question with yes
         if " ".join(words) == "cancel" and kind == "cancel":

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import streamlit as st  # noqa: E402
 
 import ui  # noqa: E402
-from genie import api_client, views  # noqa: E402
+from genie import allergy_flow, api_client, views  # noqa: E402
 from genie.agent import GenieAgent  # noqa: E402
 from genie.config import GenieSettings, build_llm  # noqa: E402
 from genie.mcp_client import ToolOutcome, call_tool  # noqa: E402
@@ -104,6 +104,54 @@ def set_quantity(dish_id: str, quantity: int) -> None:
         return
     state.cart, state.pending = outcome.data, None
     agent().set_pending(state.thread, None)
+
+
+def save_held_allergies() -> None:
+    """The banner button: the click is the user's consent."""
+    held = agent().held
+    codes = [c for c in held if c in ALLERGENS]
+    try:
+        current = api_client.me(settings.api_url, state.token)
+        fields = ("full_name", "address", "city", "diet", "default_budget")
+        data = {name: current[name] for name in fields}
+        data["allergens"] = sorted({*current["allergens"], *codes})
+        state.profile = api_client.update_me(settings.api_url, state.token, data)
+    except api_client.ApiError as error:
+        st.toast(str(error), icon="⚠️")
+        return
+    held.difference_update(codes)
+    state.pending = None
+    agent().set_pending(state.thread, None)
+    state.cart_stale = True
+    st.toast("Saved to your profile", icon="✅")
+
+
+def not_allergic() -> None:
+    agent().held.clear()
+    state.pending = None
+    agent().set_pending(state.thread, None)
+
+
+def allergy_banner(busy: bool) -> None:
+    held = agent().held
+    held.difference_update(state.profile["allergens"])
+    if not held:
+        return
+    with st.container(border=True):
+        st.warning(
+            f"Not saved yet: **{allergy_flow.names(held)}**. Adding food and ordering are "
+            "paused.",
+            icon="⚠️",
+        )
+        left, right = st.columns(2)
+        if any(c in ALLERGENS for c in held):
+            left.button(
+                "Save to my profile",
+                on_click=save_held_allergies,
+                disabled=busy,
+                width="stretch",
+            )
+        right.button("I am not allergic", on_click=not_allergic, disabled=busy, width="stretch")
 
 
 def preview_from_panel() -> None:
@@ -210,7 +258,7 @@ def sidebar(busy: bool) -> None:
             disabled=busy,
         )
         ui.profile_card(state.profile)
-        with st.expander("Edit profile", icon=":material/tune:"):
+        with st.expander("Diet, allergies and profile", icon=":material/tune:"):
             profile_form(busy)
         st.markdown("##### 📦 Your orders")
         if not state.orders:
@@ -307,7 +355,7 @@ def cart_panel(busy: bool) -> None:
                     help="One less (removes at zero)" if change < 0 else "One more",
                     on_click=set_quantity,
                     args=(item["dish_id"], item["quantity"] + change),
-                    disabled=busy,
+                    disabled=busy or (change > 0 and bool(agent().held)),
                     width="stretch",
                 )
             qty.markdown(f"**{item['quantity']}**")
@@ -332,7 +380,7 @@ def cart_panel(busy: bool) -> None:
                 width="stretch",
                 icon=":material/receipt_long:",
                 on_click=preview_from_panel,
-                disabled=busy,
+                disabled=busy or bool(agent().held),
             )
 
 
@@ -392,7 +440,10 @@ def show_message(message: dict, has_card: bool = False) -> None:
 def preview_card() -> None:
     pending = state.pending
     with st.container(border=True, key="preview"):
-        if pending["kind"] == "cancel":
+        if pending["kind"] == "allergy":
+            st.markdown(f"#### Save this allergy: {allergy_flow.names(pending['allergens'])}?")
+            yes, yes_text = "Yes, save to my profile", "Yes, save it"
+        elif pending["kind"] == "cancel":
             st.markdown(f"#### Cancel the ₹{pending['order']['total']} order?")
             yes, yes_text = "Yes, cancel it", "Yes, cancel it"
         else:
@@ -460,6 +511,8 @@ def stream_turn(cart_slot) -> None:
                         )
                         + ui.row("Subtotal", f"₹{state.cart['subtotal']}", total=True)
                     )
+            elif event["type"] == "profile":
+                state.profile = event["profile"]
             elif event["type"] == "order":
                 order = event["order"]
                 state.orders[order["order_id"]] = order
@@ -497,6 +550,7 @@ def main_screen() -> None:
     if not busy and (state.cart is None or state.pop("cart_stale", False)):
         refresh_cart()
     sidebar(busy)
+    allergy_banner(busy)
     chat, side = st.columns([2.1, 1], gap="large")
     with side:
         cart_slot = st.empty()

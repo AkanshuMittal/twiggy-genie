@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import uuid
 from datetime import datetime
 from typing import Annotated, Any, TypedDict
 
@@ -16,7 +17,8 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
-from genie import views
+from genie import allergies, allergy_flow, views
+from genie.allergies import label
 from genie.approval import is_hinglish, read_reply
 from genie.mcp_client import ToolOutcome
 from genie.prompts import system_prompt
@@ -87,10 +89,39 @@ async def gate(state: State, config: RunnableConfig) -> dict:
     text = str(state["messages"][-1].content)
     hinglish = is_hinglish(text, state.get("hinglish", False))
     base = {"hinglish": hinglish, "steps": 0, "done": False, "pending": None}
+    options = config.get("configurable", {})
+    held: set[str] = options["held"]
+    profile = options["profile"]
+    saved = profile.get("allergens") or []
+    held.difference_update(saved)  # saved elsewhere, e.g. in the profile form
+
+    mention = allergies.detect(text, awaiting_name=allergy_flow.UNNAMED in held)
+    if mention.retracted and held:
+        allergy_flow.apply(held, saved, mention)
+        message = (
+            "Theek hai, wo allergy note hata di. Saved profile nahi badli."
+            if hinglish
+            else "Okay, I have dropped that. Your saved profile is unchanged."
+        )
+        if held:
+            message += "\n\n" + allergy_flow.blocked(held, hinglish)
+        return {**base, **_say(message), "done": True}
+    if not mention.retracted:
+        new = allergy_flow.apply(held, saved, mention)
+        others = bool(mention.unsupported) or mention.unnamed
+        if new or others:  # ask before anything else; any older preview lapses
+            ask_to_save = (
+                {"kind": "allergy", "id": str(uuid.uuid4()), "allergens": new}
+                if new
+                else None
+            )
+            _emit("pending", pending=ask_to_save)
+            message = allergy_flow.question(held, new, hinglish)
+            return {**base, **_say(message), "pending": ask_to_save, "done": True}
+
     if not pending:
         return base
 
-    options = config.get("configurable", {})
     if button := options.get("approve_id"):
         # A button approves only the exact preview it was shown with.
         reply = "yes" if button == pending["id"] else "unclear"
@@ -99,8 +130,16 @@ async def gate(state: State, config: RunnableConfig) -> dict:
     if reply == "unclear":
         return base  # the question lapses; a new preview is needed to order
 
+    if pending["kind"] == "allergy" and reply == "yes":
+        return {**base, **await _save_allergies(options, held, pending, hinglish), "done": True}
     if reply == "no":
-        if pending["kind"] == "cancel":
+        if pending["kind"] == "allergy":
+            message = (
+                "Theek hai, save nahi kiya. "
+                if hinglish
+                else "Okay, I have not saved it. "
+            ) + allergy_flow.blocked(held, hinglish)
+        elif pending["kind"] == "cancel":
             message = (
                 "Theek hai, order cancel nahi kiya."
                 if hinglish
@@ -124,6 +163,9 @@ async def gate(state: State, config: RunnableConfig) -> dict:
         message = "Aapka order cancel ho gaya." if hinglish else "Your order is cancelled."
         _emit("order", order=outcome.data)
         return {**base, **_say(message), "done": True}
+
+    if held:
+        return {**base, **_say(allergy_flow.blocked(held, hinglish)), "done": True}
 
     if pending["high_value"] and not pending["asked_twice"]:
         message = (
@@ -174,6 +216,51 @@ async def gate(state: State, config: RunnableConfig) -> dict:
     return {**base, **_say(message), "orders": orders, "done": True}
 
 
+async def _save_allergies(options: dict, held: set[str], pending: dict, hinglish: bool) -> dict:
+    """Runs only after the user's own yes."""
+    session, codes = options["session"], pending["allergens"]
+    try:
+        profile = await session.add_allergens(codes)
+    except Exception as error:
+        logger.warning("saving allergies failed: %s", type(error).__name__)
+        _emit("pending", pending=pending)
+        message = (
+            "Save nahi ho paya. 'haan' dobara bolo. "
+            if hinglish
+            else "I could not save it. Say yes to try again. "
+        ) + allergy_flow.blocked(held, hinglish)
+        return {**_say(message), "pending": pending}
+
+    held.difference_update(codes)
+    options["profile"] = profile
+    _emit("profile", profile=profile)
+    names = ", ".join(label(c) for c in codes)
+    message = (
+        f"Save ho gaya: **{names}**. Ab backend har dish ko iske liye check karega. "
+        "Batao kya order karna hai?"
+        if hinglish
+        else f"Saved: **{names}**. The server now checks every dish for it. "
+        "What would you like to order?"
+    )
+    cart = await session.call("view_cart", {})
+    unsafe = [i["name"] for i in cart.data["items"] if not i["allowed"]] if cart.ok else []
+    if unsafe:
+        message += (
+            f"\n\n⚠️ Cart mein ye aapke liye safe nahi hai, hata do: {', '.join(unsafe)}"
+            if hinglish
+            else f"\n\n⚠️ Not safe for you, please remove from the cart: {', '.join(unsafe)}"
+        )
+    if held:
+        message += "\n\n" + allergy_flow.blocked(held, hinglish)
+    return _say(message)
+
+
+def _adds_food(name: str, arguments: dict) -> bool:
+    if name == "preview_order":
+        return True
+    return name == "add_to_cart" and str(arguments.get("quantity")) != "0"
+
+
 async def _stream_model(llm, messages) -> AIMessage:
     """Stream one model reply, passing text to the screen as it arrives."""
     for attempt in (1, 2):
@@ -213,6 +300,11 @@ async def agent(state: State, config: RunnableConfig) -> dict:
     except Exception:
         cart_line = views.cart_text(None)
     prompt = system_prompt(options["profile"], cart_line, options["now"], hinglish)
+    if options["held"]:
+        prompt += (
+            f"\nUNSAVED ALLERGY: {allergy_flow.names(options['held'])}. The server cannot "
+            "check it yet. Never call a dish safe for it. Adding food and ordering are blocked."
+        )
     if state.get("orders"):
         prompt += f"\nORDERS PLACED IN THIS CHAT (newest last): {', '.join(state['orders'])}"
 
@@ -253,6 +345,19 @@ async def tools(state: State, config: RunnableConfig) -> dict:
         name, arguments, call_id = call["name"], call["args"], call["id"] or ""
         if name in HIDDEN_FROM_MODEL:
             content = "Not allowed. Call preview_order; the app places after the user says yes."
+        elif (held := config.get("configurable", {})["held"]) and _adds_food(name, arguments):
+            _emit(
+                "tool",
+                id=call_id,
+                name=name,
+                arguments=arguments,
+                status="failed",
+                summary="Blocked: an allergy you mentioned is not saved yet",
+            )
+            content = (
+                f"BLOCKED: unsaved allergy ({allergy_flow.names(held)}). Tell the user to "
+                "save it to their profile, or to say they are not allergic."
+            )
         elif name == "cancel_order":
             # Ask first: look the order up, then wait for the user's yes.
             outcome = await _use_tool(session, "track_order", arguments, call_id)
@@ -313,6 +418,9 @@ class GenieAgent:
 
     def __init__(self, llm, checkpointer=None):
         self._llm = llm
+        # Allergies mentioned but not saved. Kept for this session only, across
+        # chats, so that "New chat" cannot lift the block.
+        self.held: set[str] = set()
         self.graph = build_graph(checkpointer or InMemorySaver())
 
     @staticmethod
@@ -349,6 +457,7 @@ class GenieAgent:
                 "profile": profile,
                 "now": now,
                 "approve_id": approve_id,
+                "held": self.held,
             },
             "recursion_limit": 40,
         }
