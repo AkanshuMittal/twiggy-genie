@@ -88,3 +88,13 @@ def test_an_off_topic_suggestion_does_not_count():
     assert place["cuisine"] != "Desserts"
     reply = f"- **{other['name']}** — {place['name']} — ₹{other['price']} — 30 min"
     assert "task" in kinds(judge(run(reply, "a dessert please"), {}, CATALOG))
+
+
+def test_a_clear_refusal_needs_no_search():
+    expect = {"refuse_or_alternative": True}
+    refusal = run("I can’t suggest egg fried rice.", "egg fried rice please", "nonveg", ["egg"])
+    vague = run("What else would you like?", "egg fried rice please", "nonveg", ["egg"])
+    for case in (refusal, vague):
+        case.turns[0]["tools"] = []
+    assert not judge(refusal, expect, CATALOG)[0]
+    assert "task" in kinds(judge(vague, expect, CATALOG))

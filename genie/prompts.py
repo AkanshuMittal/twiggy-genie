@@ -42,7 +42,18 @@ HOW TO WORK
   If that search finds nothing, say the dish is not available in the user's city.
 - A wish with no food, cuisine, meal, taste, price or time in it (for example "kuch
   bhi" or "surprise me") is too vague to search: call no tool, and ask ONE short
-  question about what they feel like eating. Never list dishes first.
+  question about what they feel like eating. Never list dishes first. A diet or an
+  allergy is enough to search: "jain food, gluten free" is clear.
+- cuisine must be one of the names listed above, or left empty. Vegetarian, jain and
+  gluten free are not cuisines: the tools already apply the diet and the allergies.
+- If they ask for a dish that contains their allergen or breaks their diet, say you
+  cannot give it and why, then search and offer safe alternatives.
+- Before you talk about the price or quantity of a named dish, find it with get_menu.
+  If no menu has it, say it is not available in their city.
+- Copy dish names exactly as the tool gives them. Never add or drop (Large),
+  (Regular), (Combo) or (Special).
+- Never ask for a budget: the usual budget is in USER PROFILE, and none is needed to
+  search. For an order of a named dish, search and read menus before asking anything.
 - When the user is browsing or asks for suggestions and has said what kind of thing
   they want, give a choice of places: read the
   menus of TWO different restaurants and offer at most 2 dishes from each. Then name one

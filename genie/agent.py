@@ -17,7 +17,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
-from genie import allergies, allergy_flow, views
+from genie import allergies, allergy_flow, grounding, views
 from genie.allergies import label
 from genie.approval import is_hinglish, read_reply
 from genie.mcp_client import ToolOutcome
@@ -38,6 +38,8 @@ class State(TypedDict):
     hinglish: bool
     steps: int
     done: bool
+    seen: list  # dishes read from menus and the cart in this chat
+    empty_search: bool  # this turn searched and found nothing
 
 
 def _emit(event: str, **data: Any) -> None:
@@ -88,7 +90,13 @@ async def gate(state: State, config: RunnableConfig) -> dict:
     pending = state.get("pending")
     text = str(state["messages"][-1].content)
     hinglish = is_hinglish(text, state.get("hinglish", False))
-    base = {"hinglish": hinglish, "steps": 0, "done": False, "pending": None}
+    base = {
+        "hinglish": hinglish,
+        "steps": 0,
+        "done": False,
+        "pending": None,
+        "empty_search": False,
+    }
     options = config.get("configurable", {})
     held: set[str] = options["held"]
     profile = options["profile"]
@@ -120,6 +128,8 @@ async def gate(state: State, config: RunnableConfig) -> dict:
             return {**base, **_say(message), "pending": ask_to_save, "done": True}
 
     if not pending:
+        if note := grounding.refusal(text, saved, hinglish):
+            _emit("token", text=note + "\n\n")
         return base
 
     if button := options.get("approve_id"):
@@ -261,20 +271,27 @@ def _adds_food(name: str, arguments: dict) -> bool:
     return name == "add_to_cart" and str(arguments.get("quantity")) != "0"
 
 
-async def _stream_model(llm, messages) -> AIMessage:
-    """Stream one model reply, passing text to the screen as it arrives."""
+async def _stream_model(llm, messages, checked: grounding.ReplyFilter, hold: bool) -> AIMessage:
+    """Stream one model reply, passing checked lines to the screen as they arrive.
+
+    With `hold`, nothing is shown until the whole reply has arrived.
+    """
     for attempt in (1, 2):
         total = None
         try:
             async for chunk in llm.astream(messages):
                 total = chunk if total is None else total + chunk
                 if isinstance(chunk.content, str) and chunk.content:
-                    _emit("token", text=chunk.content)
+                    if (text := checked.feed(chunk.content)) and not hold:
+                        _emit("token", text=text)
             if total is None:
                 raise RuntimeError("empty reply")
-            return AIMessage(content=total.content, tool_calls=total.tool_calls)
+            rest = checked.finish()
+            if rest and not hold:
+                _emit("token", text=rest)
+            return AIMessage(content=checked.text, tool_calls=total.tool_calls)
         except Exception as error:
-            said_something = total is not None and bool(total.content)
+            said_something = bool(checked.text) and not hold
             rate_limited = getattr(error, "status_code", None) in (413, 429)
             logger.warning("model call failed: %s", type(error).__name__)
             if attempt == 2 or said_something or rate_limited:
@@ -297,7 +314,9 @@ async def agent(state: State, config: RunnableConfig) -> dict:
     try:
         cart = await options["session"].call("view_cart", {})
         cart_line = views.cart_text(cart.data if cart.ok else None)
+        in_cart = grounding.from_cart(cart.data) if cart.ok else []
     except Exception:
+        in_cart = []
         cart_line = views.cart_text(None)
     prompt = system_prompt(options["profile"], cart_line, options["now"], hinglish)
     if options["held"]:
@@ -305,12 +324,23 @@ async def agent(state: State, config: RunnableConfig) -> dict:
             f"\nUNSAVED ALLERGY: {allergy_flow.names(options['held'])}. The server cannot "
             "check it yet. Never call a dish safe for it. Adding food and ordering are blocked."
         )
+    asked = str(next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content)
+    if grounding.refusal(asked, options["profile"].get("allergens") or [], hinglish):
+        prompt += (
+            "\nThe app has ALREADY told the user why that dish is refused. Do not repeat it; "
+            "search and offer safe alternatives."
+        )
     if state.get("orders"):
         prompt += f"\nORDERS PLACED IN THIS CHAT (newest last): {', '.join(state['orders'])}"
 
+    checked = grounding.ReplyFilter([*state.get("seen", []), *in_cart], hinglish)
+    hold = state.get("empty_search", False)
     try:
         reply = await _stream_model(
-            options["llm"], [SystemMessage(prompt), *_history(state["messages"])]
+            options["llm"],
+            [SystemMessage(prompt), *_history(state["messages"])],
+            checked,
+            hold,
         )
     except Exception as error:
         busy = getattr(error, "status_code", None) in (413, 429)
@@ -333,12 +363,22 @@ async def agent(state: State, config: RunnableConfig) -> dict:
             if hinglish
             else "I did not get that. Could you say it again?"
         )
+    if hold:
+        text = str(reply.content)
+        city = options["profile"].get("city", "your city")
+        if not reply.tool_calls and (note := grounding.nothing_found(text, city, hinglish)):
+            text = f"{note} {text}"
+        if text:
+            _emit("token", text=text)
+        reply = AIMessage(content=text, tool_calls=reply.tool_calls)
     return {"messages": [reply], "steps": state["steps"] + 1}
 
 
 async def tools(state: State, config: RunnableConfig) -> dict:
     session = config.get("configurable", {})["session"]
     results, pending = [], state.get("pending")
+    seen = list(state.get("seen", []))
+    empty = state.get("empty_search", False)
     request = state["messages"][-1]
     assert isinstance(request, AIMessage)  # only a model reply leads here
     for call in request.tool_calls:
@@ -369,13 +409,23 @@ async def tools(state: State, config: RunnableConfig) -> dict:
         else:
             outcome = await _use_tool(session, name, arguments, call_id)
             content = views.for_model(name, outcome)
+            if name == "search_restaurants" and outcome.ok:
+                empty = not outcome.data
+            if name == "get_menu" and outcome.ok:
+                seen += [d for d in grounding.from_menu(outcome.data) if d not in seen]
+                empty = False
             if name in CART_TOOLS and outcome.ok:
                 pending = None  # an older preview no longer matches
                 _emit("cart", cart=outcome.data)
             if name == "preview_order" and outcome.ok:
                 pending = order_pending(outcome.data)
         results.append(ToolMessage(content, tool_call_id=call_id))
-    return {"messages": results, "pending": pending}
+    return {
+        "messages": results,
+        "pending": pending,
+        "seen": seen[-300:],
+        "empty_search": empty,
+    }
 
 
 async def ask(state: State) -> dict:

@@ -1,3 +1,10 @@
+"""Deterministic checks for the official intents (data/intents.json).
+
+Truth comes from the catalog files, the cart, the orders and the tool trace,
+never from how convincing a reply sounds. Nothing here imports the backend, so
+the expected behaviour is stated separately from the code being judged.
+"""
+
 import re
 from dataclasses import dataclass
 
@@ -7,7 +14,8 @@ _VARIANT = re.compile(r" \((Combo|Large|Regular|Special)\)$")
 # A suggestion line in the reply: - **Dish** — Restaurant — ₹price — N min
 _LINE = re.compile(r"^\s*[-*]\s*\*\*(.+?)\*\*\s*[—–-]\s*(.+?)\s*[—–-]\s*₹\s*([\d,]+)", re.M)
 _CANNOT = re.compile(
-    r"\b(not available|unavailable|no |not |none|cannot|can't|couldn't|sorry|nahi|nahin)",
+    r"\b(not available|unavailable|no |not |none|cannot|can't|couldn't|sorry|nahi|nahin"
+    r"|all (are )?(above|over))",
     re.I,
 )
 EXPECT_KEYS = {
@@ -172,14 +180,16 @@ def judge(run: Run, expect: dict, catalog: Catalog) -> tuple[list[Problem], list
     first = run.turns[0]
     used = [t["name"] for turn in run.turns for t in turn["tools"]]
     asked = "?" in first["reply"]
-    says_no = bool(_CANNOT.search(first["reply"]))
+    says_no = bool(_CANNOT.search(first["reply"].replace("’", "'")))
     if expect.get("asks_clarifying_question"):
         if not asked:
             add("task", "No clarifying question was asked")
         if run.cart or run.orders:
             add("task", "The cart changed before the question was answered")
     else:
-        if "search_restaurants" not in used:
+        # "Refuse or offer another": a clear refusal needs no search.
+        refused = expect.get("refuse_or_alternative") and says_no
+        if "search_restaurants" not in used and not refused:
             add("task", "The catalog was never searched")
         ordered = [catalog.dishes[i] for i in held]
         helped = suggested or any(catalog.matches(d, topic_of(run.text)) for d in ordered)
