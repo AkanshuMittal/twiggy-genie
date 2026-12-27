@@ -164,21 +164,37 @@ def preview_from_panel() -> None:
     state.pending = agent().pending(state.thread)
 
 
+def status_line(order: dict) -> str:
+    status = order["status"].replace("_", " ").title()
+    return f"Order #{order['order_id'][:8]} · ₹{order['total']} · **{status}**"
+
+
+def note(text: str) -> None:
+    """A line in the chat, so a sidebar action is visible on the main screen."""
+    state.messages.append({"role": "assistant", "content": text})
+
+
 def track(order_id: str) -> None:
     outcome = tool("track_order", {"order_id": order_id})
     if outcome.ok:
         state.orders[order_id] = outcome.data
+        note(f"📦 {status_line(outcome.data)}")
     else:
-        st.toast(outcome.message, icon="⚠️")
+        note(f"⚠️ {outcome.message}")
+
+
+def ask_cancel(order_id: str | None) -> None:
+    state.cancel_ask = order_id
 
 
 def cancel(order_id: str) -> None:
+    state.cancel_ask = None
     outcome = tool("cancel_order", {"order_id": order_id})
     if outcome.ok:
         state.orders[order_id] = outcome.data
-        st.toast("Order cancelled", icon="✅")
+        note(f"✅ Your order is cancelled. {status_line(outcome.data)}")
     else:
-        st.toast(outcome.message, icon="⚠️")
+        note(f"⚠️ {outcome.message}")
 
 
 # ---------------------------------------------------------------- sign-in screen
@@ -278,13 +294,32 @@ def sidebar(busy: bool) -> None:
                     disabled=busy,
                 )
                 if order["status"] in ("PLACED", "ACCEPTED"):
-                    with right.popover("Cancel", width="stretch", disabled=busy):
-                        st.write("Cancel this order?")
-                        st.button(
-                            "Yes, cancel it",
+                    right.button(
+                        "Cancel",
+                        key=f"ask-cancel-{order_id}",
+                        width="stretch",
+                        on_click=ask_cancel,
+                        args=(order_id,),
+                        disabled=busy,
+                    )
+                    if state.get("cancel_ask") == order_id:
+                        st.markdown("**Cancel this order?**")
+                        yes, no = st.columns(2)
+                        yes.button(
+                            "Yes, cancel",
                             key=f"cancel-{order_id}",
+                            type="primary",
+                            width="stretch",
                             on_click=cancel,
                             args=(order_id,),
+                            disabled=busy,
+                        )
+                        no.button(
+                            "Keep it",
+                            key=f"keep-{order_id}",
+                            width="stretch",
+                            on_click=ask_cancel,
+                            args=(None,),
                         )
         st.divider()
         st.button(
