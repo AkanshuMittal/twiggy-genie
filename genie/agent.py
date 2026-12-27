@@ -381,6 +381,7 @@ async def tools(state: State, config: RunnableConfig) -> dict:
     empty = state.get("empty_search", False)
     request = state["messages"][-1]
     assert isinstance(request, AIMessage)  # only a model reply leads here
+    asked = str(next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content)
     for call in request.tool_calls:
         name, arguments, call_id = call["name"], call["args"], call["id"] or ""
         if name in HIDDEN_FROM_MODEL:
@@ -408,7 +409,7 @@ async def tools(state: State, config: RunnableConfig) -> dict:
                 content = views.for_model(name, outcome)
         else:
             outcome = await _use_tool(session, name, arguments, call_id)
-            content = views.for_model(name, outcome)
+            content = views.for_model(name, outcome, asked)
             if name == "search_restaurants" and outcome.ok:
                 empty = not outcome.data
             if name == "get_menu" and outcome.ok:

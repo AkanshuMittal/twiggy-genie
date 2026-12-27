@@ -1,8 +1,16 @@
+"""Turning tool results into small texts: for the model, the trace and fixed replies."""
+
 import json
+import re
 
 from genie.mcp_client import ToolOutcome
 
-def for_model(name: str, outcome: ToolOutcome) -> str:
+
+def _named(restaurant: dict, asked: str) -> bool:
+    return bool(re.search(rf"\b{re.escape(restaurant['name'].lower())}\b", asked.lower()))
+
+
+def for_model(name: str, outcome: ToolOutcome, asked: str = "") -> str:
     """A compact copy of a tool result, to stay inside the model's token limits."""
     if not outcome.ok:
         return json.dumps({"error": outcome.code, "message": outcome.message})
@@ -11,7 +19,11 @@ def for_model(name: str, outcome: ToolOutcome) -> str:
         keys = ("restaurant_id", "name", "cuisine", "rating", "eta_minutes")
         data = {
             "total_found": len(data),
-            "restaurants": [{k: r[k] for k in keys} for r in data[:6]],
+            # The list is cut short, so a restaurant the user named goes first.
+            "restaurants": [
+                {k: r[k] for k in keys}
+                for r in sorted(data, key=lambda r: not _named(r, asked))[:6]
+            ],
         }
     elif name == "get_menu":
         allowed = [d for d in data["dishes"] if d["allowed"]]
