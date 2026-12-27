@@ -186,7 +186,7 @@ def cancel(order_id: str) -> None:
 
 def try_sign_in(get_token) -> None:
     try:
-        with st.spinner("Connecting… a sleeping server can take a minute"):
+        with st.spinner("Getting things ready… the first visit can take up to a minute"):
             sign_in(get_token())
     except api_client.ApiError as error:
         st.error(str(error))
