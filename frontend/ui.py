@@ -4,7 +4,7 @@ import streamlit as st
 
 CSS = """
 <style>
-.block-container {padding-top: 2.2rem; padding-bottom: 7rem; max-width: 1240px;}
+.block-container {padding-top: 4.5rem; padding-bottom: 7rem; max-width: 1240px;}
 h1, h2, h3 {letter-spacing: -0.02em;}
 .tg-brand {display:flex; gap:.65rem; align-items:center; margin:-.4rem 0 1rem;}
 .tg-logo {width:42px; height:42px; border-radius:14px; display:grid; place-items:center;
